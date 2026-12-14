@@ -1,0 +1,1 @@
+web: celery -A Rebblet.celery worker --pool=solo -l INFO & python manage.py migrate && gunicorn Rebblet.wsgi  --bind 0.0.0.0:$PORT
