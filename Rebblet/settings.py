@@ -10,9 +10,9 @@ DEBUG = os.getenv("DEBUG_METHOD", False)
 
 PRODUCTION=os.getenv("PRODUCTION",True)
 
-ALLOWED_HOSTS = ["localhost","127.0.0.1","rebblet.up.railway.app"]
+ALLOWED_HOSTS = ["localhost","127.0.0.1","https://web-production-edbde07b.up.railway.app"]
 
-CSRF_TRUSTED_ORIGINS=["https://rebblet.up.railway.app"]
+CSRF_TRUSTED_ORIGINS=["https://web-production-edbde07b.up.railway.app"]
 
 # Application definition
 
