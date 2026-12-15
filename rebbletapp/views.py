@@ -296,15 +296,36 @@ def upload_media(request, post_id):
             "error": " ".join(errors) if errors else "Invalid media file.",
         }, status=400)
 
+    cloudinary_config = cloudinary.config()
+    if not all((
+        cloudinary_config.cloud_name,
+        cloudinary_config.api_key,
+        cloudinary_config.api_secret,
+    )):
+        logger.error("Cloudinary upload requested without complete credentials")
+        return JsonResponse({
+            "success": False,
+            "error": (
+                "Cloudinary is not configured. Add CLOUDINARY_CLOUD_NAME, "
+                "CLOUDINARY_API_KEY, and CLOUDINARY_API_SECRET to Railway."
+            ),
+        }, status=503)
+
     try:
         cloudinary_upload = cloudinary.uploader.upload(
             uploaded_media, resource_type="auto"
         )
-    except (CloudinaryError, RequestException):
+    except CloudinaryError:
         logger.exception("Cloudinary upload failed for post %s", post_id)
         return JsonResponse({
             "success": False,
-            "error": "Media upload failed. Please try again.",
+            "error": "Cloudinary rejected the upload. Check Railway logs for details.",
+        }, status=502)
+    except RequestException:
+        logger.exception("Could not connect to Cloudinary for post %s", post_id)
+        return JsonResponse({
+            "success": False,
+            "error": "Could not connect to Cloudinary. Please try again later.",
         }, status=502)
 
     media = form.save(commit=False)

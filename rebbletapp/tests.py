@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from cloudinary.exceptions import Error as CloudinaryError
@@ -19,6 +20,16 @@ class MediaUploadTests(TestCase):
             post="Post body",
         )
         self.client.force_login(self.user)
+        self.cloudinary_config_patch = patch(
+            "rebbletapp.views.cloudinary.config",
+            return_value=SimpleNamespace(
+                cloud_name="test-cloud",
+                api_key="test-key",
+                api_secret="test-secret",
+            ),
+        )
+        self.cloudinary_config_mock = self.cloudinary_config_patch.start()
+        self.addCleanup(self.cloudinary_config_patch.stop)
 
     def upload(self):
         return self.client.post(
@@ -51,7 +62,7 @@ class MediaUploadTests(TestCase):
 
         self.assertEqual(response.status_code, 502)
         self.assertFalse(response.json()["success"])
-        self.assertIn("Media upload failed", response.json()["error"])
+        self.assertIn("Cloudinary rejected", response.json()["error"])
         self.assertFalse(MediaModel.objects.exists())
 
     @patch("rebbletapp.views.cloudinary.uploader.upload")
@@ -63,4 +74,18 @@ class MediaUploadTests(TestCase):
         self.assertEqual(response.status_code, 502)
         self.assertFalse(response.json()["success"])
         self.assertFalse(MediaModel.objects.exists())
+
+    @patch("rebbletapp.views.cloudinary.uploader.upload")
+    def test_missing_cloudinary_credentials_are_reported(self, upload_mock):
+        self.cloudinary_config_mock.return_value = SimpleNamespace(
+            cloud_name=None,
+            api_key=None,
+            api_secret=None,
+        )
+
+        response = self.upload()
+
+        self.assertEqual(response.status_code, 503)
+        self.assertIn("CLOUDINARY_CLOUD_NAME", response.json()["error"])
+        upload_mock.assert_not_called()
 
