@@ -15,12 +15,16 @@ from rest_framework.permissions import IsAuthenticated
 from django.contrib.auth import get_user_model 
 from django.conf import settings
 from rebbletapp.tasks import send_email
+import logging
 import cloudinary
+from cloudinary.exceptions import Error as CloudinaryError
+from requests.exceptions import RequestException
 import string 
 import secrets
 
 
 ACTIVE_USER=get_user_model()
+logger = logging.getLogger(__name__)
 
 def generate_otp_code(length=6):
     return "".join(secrets.choice(string.digits) for _ in range(length))
@@ -253,43 +257,69 @@ def edit_post(request,pk):
 @ensure_csrf_cookie
 def upload_media(request, post_id):
     is_ajax = request.headers.get('X-Requested-With') == 'XMLHttpRequest'
-    if is_ajax:
-        if request.method == "POST":
-            form = MediaForm(request.POST, request.FILES)
-            post_instance = get_object_or_404(NewsModel, pk=post_id)
-            uploaded_media=request.FILES["media"]
-             
-            if uploaded_media.size >50*1024*1024:
-                return JsonResponse({
-                    "success":False,
-                    "error":"File size exceeds 50MB limit."
-                })
-                
-            if MediaModel.objects.filter(post=post_instance,user=request.user).count()>=1:
-                return JsonResponse({
-                    "success":False,
-                    "error":"Only one media file allowed per post."
-                })
-                
-            if form.is_valid():
-                cloudinary_upload=cloudinary.uploader.upload(
-                    request.FILES["media"],resource_type="auto"
-                )
-                media = form.save(commit=False)
-                media.user = request.user
-                media.post = post_instance 
-                media.media_url = cloudinary_upload["secure_url"]
-                media.media_type_field = cloudinary_upload["resource_type"]
-                media.save()
-                return JsonResponse({
-    "success": True,
-    "redirect_url": reverse("article")
+    if request.method != "POST":
+        return JsonResponse(
+            {"success": False, "error": "Invalid request method."},
+            status=405,
+        )
+    if not is_ajax:
+        return JsonResponse(
+            {"success": False, "error": "Invalid upload request."},
+            status=400,
+        )
+
+    post_instance = get_object_or_404(NewsModel, pk=post_id)
+    uploaded_media = request.FILES.get("media")
+    if uploaded_media is None:
+        return JsonResponse(
+            {"success": False, "error": "Select an image or video to upload."},
+            status=400,
+        )
+
+    if uploaded_media.size > 50 * 1024 * 1024:
+        return JsonResponse({
+            "success": False,
+            "error": "File size exceeds 50MB limit.",
+        }, status=400)
+
+    if MediaModel.objects.filter(post=post_instance, user=request.user).exists():
+        return JsonResponse({
+            "success": False,
+            "error": "Only one media file allowed per post.",
+        }, status=409)
+
+    form = MediaForm(request.POST, request.FILES)
+    if not form.is_valid():
+        errors = form.errors.get("media")
+        return JsonResponse({
+            "success": False,
+            "error": " ".join(errors) if errors else "Invalid media file.",
+        }, status=400)
+
+    try:
+        cloudinary_upload = cloudinary.uploader.upload(
+            uploaded_media, resource_type="auto"
+        )
+    except (CloudinaryError, RequestException):
+        logger.exception("Cloudinary upload failed for post %s", post_id)
+        return JsonResponse({
+            "success": False,
+            "error": "Media upload failed. Please try again.",
+        }, status=502)
+
+    media = form.save(commit=False)
+    media.media = None
+    media.user = request.user
+    media.post = post_instance
+    media.media_url = cloudinary_upload["secure_url"]
+    media.media_type_field = cloudinary_upload["resource_type"]
+    media.save()
+    return JsonResponse({
+        "success": True,
+        "redirect_url": reverse("article"),
     })
-            return JsonResponse({
-                "success":False
-            })
-            
-            
+
+
 #Delete Post 
 @csrf_protect
 @login_required
